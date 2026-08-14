@@ -26,6 +26,7 @@ import {
   loadOverlayPatches,
   loadProfile,
   PROFILE_PATCH_FILENAME,
+  watchProfileBundles,
   watchUserPatches,
   type Profile,
 } from '@deepseek-ai/dsh-app-boot'
@@ -237,12 +238,21 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   // objects in place. Reusing one parsed patch object across applications
   // would bake a user override into the bundle's in-memory insert row, so
   // removing the override could never revert the row to the bundle default.
-  const composeLive = (): PatchOptions[] => structuredClone([
-    ...composed.bundlePatches,
-    ...loadOptionalPatches(NAME, composed.profile.patchPath) ?? [],
-    ...loadOptionalPatches(NAME, homePatchPath()) ?? [],
-    ...composed.overlays,
-  ])
+  // The bundle layer itself is re-resolved per generation: a live
+  // `dsh plugin add/remove` writes `dsh.profile.bundles` in the profile
+  // manifest after pnpm settles, and re-running `loadProfile` picks up the
+  // changed list (plus any bundle patch files that appeared or vanished),
+  // so plugin installation and removal take effect without a process
+  // restart. The manifest watcher below triggers this same composition.
+  const composeLive = (): PatchOptions[] => {
+    const fresh = loadProfile(NAME, options.profile, INSTALL_ANCHOR, undefined, { userLayer: false })
+    return structuredClone([
+      ...fresh.layers.flatMap(layer => layer.patches),
+      ...loadOptionalPatches(NAME, composed.profile.patchPath) ?? [],
+      ...loadOptionalPatches(NAME, homePatchPath()) ?? [],
+      ...composed.overlays,
+    ])
+  }
   // Cloned for the same insert-aliasing reason as composeLive: the boot
   // application must not mutate the objects later reloads recompose from.
   const ctx = await boot(NAME, rootConfig, structuredClone(allPatches(composed)), (hostCtx) => {
@@ -290,6 +300,20 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       await watchUserPatches(ctx, {
         binName: NAME,
         filename: homePatchPath(),
+        compose: composeLive,
+      })
+      // Live plugin installation/removal: `dsh plugin add/remove` rewrites the
+      // profile manifest (pnpm writes `dependencies`, then reconcilePlugins
+      // writes `dsh.profile.bundles` once the package is on disk). Watching
+      // the manifest recomposes the bundle layer through the same composeLive
+      // as the user layers, so a long-lived process picks up plugin changes
+      // without a restart. A manifest write that lands before the bundle is
+      // resolvable (the reconcile write is the last one, so the final refresh
+      // sees a settled state) fails through the same transactional HMR path
+      // as any other bad candidate.
+      await watchProfileBundles(ctx, {
+        binName: NAME,
+        filename: join(composed.profile.dir, 'package.json'),
         compose: composeLive,
       })
     } catch (error) {

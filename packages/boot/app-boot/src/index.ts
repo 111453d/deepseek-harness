@@ -264,6 +264,66 @@ export async function watchUserPatches(
   }
 }
 
+/** Options for live profile bundle-list reconciliation. */
+export interface ProfileBundleWatchOptions {
+  /** Diagnostic prefix used in error messages. */
+  binName: string
+  /**
+   * Absolute path of the profile's `package.json` — the manifest whose
+   * `dsh.profile.bundles` list drives which bundle patch layers mount.
+   */
+  filename: string
+  /**
+   * Compose the full patch list for a fresh bundle-layer generation — the
+   * same composition the app booted with, so a reload can interleave the
+   * new bundle layers below the user layers. Unlike {@link watchUserPatches}
+   * there is no identity default: watching a manifest without a composer
+   * would silently drop every patch on the first refresh, so the caller must
+   * state how the fresh tree is assembled.
+   */
+  compose: () => PatchOptions[]
+}
+
+/**
+ * Watch a profile manifest through Cordis HMR and transactionally reapply a
+ * freshly composed patch list to the boot include. The manifest is the
+ * source of truth for `dsh.profile.bundles`; `dsh plugin add/remove` writes
+ * it after pnpm settles, so this watcher makes plugin installation and
+ * removal take effect in a long-lived process without a restart.
+ * @param ctx - settled app context containing the root Include and an active HMR service.
+ * @param options - diagnostic, manifest path, and patch-composition inputs.
+ * @returns an asynchronous disposer after the exact-path watcher is ready.
+ * @throws when HMR or the root Include is absent, watcher setup fails, or initial path resolution fails.
+ */
+export async function watchProfileBundles(
+  ctx: Context,
+  options: ProfileBundleWatchOptions,
+): Promise<() => Promise<void>> {
+  const { binName, filename, compose } = options
+  const hmr = ctx.get('hmr')
+  if (hmr === undefined) throw new Error(`${binName}: profile bundle-list watching requires the Cordis HMR service`)
+  const entry = bootstrapIncludes.get(ctx)
+  if (entry === undefined) throw new Error(`${binName}: profile bundle-list watching requires the root Include entry`)
+  const register = hmr.registerConfig(filename, async () => {
+    const { patches: _previousPatches, ...includeConfig } = entry.options.config as Include.Config
+    const patches = compose()
+    await entry.update({
+      config: {
+        ...includeConfig,
+        patches,
+      },
+    })
+  })
+  try {
+    return await register
+  } catch (error) {
+    // Mirrors watchUserPatches: a tree disposed while the watcher opens is the
+    // app exiting exactly as asked, not a watch failure.
+    if ((error as { code?: string } | null)?.code === 'INACTIVE_EFFECT') return async () => {}
+    throw error
+  }
+}
+
 /**
  * Load an optional patch-list file: a top-level YAML array of loader patch
  * entries (`@deepseek-ai/cordis-plugin-include`'s `PatchOptions`): id-targeted config
