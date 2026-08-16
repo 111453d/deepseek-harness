@@ -5,6 +5,7 @@ lib/
 *.tsbuildinfo
 pnpm-debug.log
 .pnpm-store/
+.direnv/
 .cache/
 examples/*/*.jsonl
 .storages/
