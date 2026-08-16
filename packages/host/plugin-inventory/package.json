@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-host-plugin-inventory",
-  "description": "Read-only Remote projection of current Cordis Loader plugin state",
+  "description": "Remote projection of current Cordis Loader plugin state with runtime enable/disable",
   "version": "0.1.0-rc.5",
   "publishConfig": {
     "access": "public"
@@ -49,7 +49,9 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.4.3",
+    "@deepseek-ai/dsh-atomic-write": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",

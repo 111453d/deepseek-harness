@@ -13,10 +13,14 @@ afterEach(cleanup)
 type Snapshot = Awaited<ReturnType<PluginInventorySettingsTabInjected['list']>>
 const t = ((key: PluginInventoryLocaleKey): string => en[key]) as PluginInventorySettingsTabProps['t']
 
-function props(list: PluginInventorySettingsTabInjected['list']): PluginInventorySettingsTabProps {
+function props(
+  list: PluginInventorySettingsTabInjected['list'],
+  setEnabled: PluginInventorySettingsTabInjected['setEnabled'] = async () => {},
+): PluginInventorySettingsTabProps {
   return {
     t,
     list,
+    setEnabled,
   } as PluginInventorySettingsTabProps
 }
 
@@ -123,5 +127,64 @@ describe('PluginInventorySettingsTab', () => {
     const pendingFailure = render(<PluginInventorySettingsTab {...props(() => deferredFailure.promise)} />)
     pendingFailure.unmount()
     await act(async () => { deferredFailure.reject(new Error('late failure')) })
+  })
+
+  it('toggles a plugin through setEnabled and refreshes the snapshot', async () => {
+    // The mock backend: setEnabled flips the row, list reflects it.
+    type MutableEntry = {
+      entryId: string
+      moduleName: string
+      enabled: boolean
+      fiberPhase: Snapshot['entries'][number]['fiberPhase']
+    }
+    const entries: MutableEntry[] = SNAPSHOT.entries.map(entry => ({
+      entryId: entry.entryId,
+      moduleName: entry.moduleName,
+      enabled: entry.enabled,
+      fiberPhase: entry.fiberPhase,
+    }))
+    const setEnabled = vi.fn<PluginInventorySettingsTabInjected['setEnabled']>(async (entryId, enabled) => {
+      const row = entries.find(entry => entry.entryId === entryId)
+      if (row !== undefined) {
+        row.enabled = enabled
+        row.fiberPhase = enabled ? 'active' : null
+      }
+    })
+    const list = vi.fn<PluginInventorySettingsTabInjected['list']>(async () => {
+      return { entries: [...entries] } as unknown as Snapshot
+    })
+    render(<PluginInventorySettingsTab {...props(list, setEnabled)} />)
+    await screen.findByRole('searchbox', { name: en.search })
+
+    // Disable: click the toggle on the first (enabled) plugin.
+    const disableButton = screen.getAllByRole('button', { name: en.disable })[0]!
+    fireEvent.click(disableButton)
+    await waitFor(() => { expect(setEnabled).toHaveBeenCalledWith('8a1b2c3d', false) })
+
+    // The toggle's refresh re-reads the (mutated) backend state: the hmr
+    // card flips to Enable (the fixture also ships a pre-disabled row, so
+    // scope the lookup to the hmr card).
+    await waitFor(() => {
+      const card = screen.getByText('hmr').closest('li')
+      expect(card?.querySelector('button[aria-label="Enable"]')).not.toBeNull()
+    })
+    const card = screen.getByText('hmr').closest('li')!
+    const enableButton = card.querySelector('button[aria-label="Enable"]') as HTMLButtonElement | null
+    expect(enableButton).not.toBeNull()
+    fireEvent.click(enableButton!)
+    await waitFor(() => { expect(setEnabled).toHaveBeenLastCalledWith('8a1b2c3d', true) })
+  })
+
+  it('surfaces a toggle failure without unmounting the list', async () => {
+    const setEnabled = vi.fn<PluginInventorySettingsTabInjected['setEnabled']>()
+      .mockRejectedValue(new Error('toggle rejected'))
+    const list = vi.fn<PluginInventorySettingsTabInjected['list']>(async () => SNAPSHOT)
+    render(<PluginInventorySettingsTab {...props(list, setEnabled)} />)
+    await screen.findByRole('searchbox', { name: en.search })
+
+    const disableButton = screen.getAllByRole('button', { name: en.disable })[0]!
+    fireEvent.click(disableButton)
+    expect((await screen.findByRole('alert')).textContent).toBe('toggle rejected')
+    expect(screen.getAllByRole('listitem').length).toBe(SNAPSHOT.entries.length)
   })
 })

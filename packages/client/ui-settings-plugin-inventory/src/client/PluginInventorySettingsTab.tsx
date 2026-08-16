@@ -12,8 +12,11 @@ import css from './PluginInventorySettingsTab.module.css'
 export interface PluginInventorySettingsTabInjected {
   /** Read a current Host inventory snapshot. */
   list: () => Promise<PluginInventorySnapshot>
+  /** Enable or disable one Loader entry (runtime + persisted). */
+  setEnabled: (entryId: PluginInventoryEntryId, enabled: boolean) => Promise<void>
 }
 
+type PluginInventoryEntryId = PluginInventorySnapshot['entries'][number]['entryId']
 type PluginInventoryEntry = PluginInventorySnapshot['entries'][number]
 type PluginFiberPhase = PluginInventoryEntry['fiberPhase']
 
@@ -26,7 +29,12 @@ export type PluginInventorySettingsTabProps =
 type ViewState =
   | { readonly status: 'loading' }
   | { readonly status: 'error' }
-  | { readonly status: 'ready'; readonly snapshot: PluginInventorySnapshot }
+  | {
+    readonly status: 'ready'
+    readonly snapshot: PluginInventorySnapshot
+    /** Message from the most recent failed toggle, if any. */
+    readonly toggleError?: string
+  }
 
 const PHASE_KEYS = {
   pending: 'pending',
@@ -60,13 +68,15 @@ function matches(entry: PluginInventoryEntry, normalizedQuery: string): boolean 
     .some(value => value.toLocaleLowerCase().includes(normalizedQuery))
 }
 
-/** Render the read-only current Loader inventory. */
-export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsTabProps): ReactNode {
+/** Render the current Loader inventory with per-plugin enable/disable. */
+export function PluginInventorySettingsTab({ list, setEnabled, t }: PluginInventorySettingsTabProps): ReactNode {
   const catalogId = useId()
   const [request, setRequest] = useState(0)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<PluginInventoryEntry['entryId'] | null>(null)
   const [state, setState] = useState<ViewState>({ status: 'loading' })
+  /** Entry ids with an in-flight toggle (button disabled while pending). */
+  const [busy, setBusy] = useState<ReadonlySet<PluginInventoryEntry['entryId']>>(new Set())
 
   useEffect(() => {
     let current = true
@@ -96,6 +106,27 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
     setRequest(value => value + 1)
   }
 
+  /** Toggle one entry; refresh the snapshot on success, surface errors in place. */
+  const toggle = async (entry: PluginInventoryEntry): Promise<void> => {
+    if (busy.has(entry.entryId)) return
+    setBusy(current => new Set(current).add(entry.entryId))
+    try {
+      await setEnabled(entry.entryId, !entry.enabled)
+      setRequest(value => value + 1)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setState(current => current.status === 'ready'
+        ? { ...current, toggleError: message }
+        : current)
+    } finally {
+      setBusy((current) => {
+        const next = new Set(current)
+        next.delete(entry.entryId)
+        return next
+      })
+    }
+  }
+
   return (
     <div className={css.section} aria-busy={state.status === 'loading'}>
       {state.status === 'loading' ? <p className={css.status}>{t('loading')}</p> : null}
@@ -122,6 +153,9 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
             <h3>{t('catalog')}</h3>
             <span data-plugin-count={filteredEntries.length}>{filteredEntries.length}</span>
           </div>
+          {state.toggleError === undefined
+            ? null
+            : <p className={css.toggleError} role="alert">{state.toggleError}</p>}
           {state.snapshot.entries.length === 0 ? <p className={css.status}>{t('empty')}</p> : null}
           {state.snapshot.entries.length > 0 && filteredEntries.length === 0
             ? <p className={css.status}>{t('emptySearch')}</p>
@@ -141,33 +175,47 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
                     data-plugin-entry={entry.entryId}
                     data-open={open ? 'true' : undefined}
                   >
-                    <button
-                      className={css.cardContent}
-                      type="button"
-                      aria-expanded={open}
-                      aria-controls={detailId}
-                      aria-label={entry.enabled ? `${title}, ${status}, ${configuration}` : `${title}, ${configuration}`}
-                      onClick={() => {
-                        setExpanded(current => current === entry.entryId ? null : entry.entryId)
-                      }}
-                    >
-                      <strong className={css.cardTitle} title={entry.moduleName}>{title}</strong>
-                      <span className={css.cardTrailing}>
-                        {entry.enabled ? (
-                          <span
-                            className={css.statusDot}
-                            data-phase={entry.fiberPhase ?? 'unobserved'}
-                            role="img"
-                            aria-label={status}
-                            title={status}
-                          />
-                        ) : null}
-                        <span className={css.configTag} data-enabled={entry.enabled ? 'true' : 'false'}>
-                          {configuration}
+                    <div className={css.cardRow}>
+                      <button
+                        className={css.cardContent}
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={detailId}
+                        aria-label={entry.enabled ? `${title}, ${status}, ${configuration}` : `${title}, ${configuration}`}
+                        onClick={() => {
+                          setExpanded(current => current === entry.entryId ? null : entry.entryId)
+                        }}
+                      >
+                        <strong className={css.cardTitle} title={entry.moduleName}>{title}</strong>
+                        <span className={css.cardTrailing}>
+                          {entry.enabled ? (
+                            <span
+                              className={css.statusDot}
+                              data-phase={entry.fiberPhase ?? 'unobserved'}
+                              role="img"
+                              aria-label={status}
+                              title={status}
+                            />
+                          ) : null}
+                          <span className={css.configTag} data-enabled={entry.enabled ? 'true' : 'false'}>
+                            {configuration}
+                          </span>
+                          <IconChevronDownOutline14 className={css.chevron} size={12} aria-hidden="true" />
                         </span>
-                        <IconChevronDownOutline14 className={css.chevron} size={12} aria-hidden="true" />
-                      </span>
-                    </button>
+                      </button>
+                      <button
+                        type="button"
+                        className={css.toggle}
+                        data-enabled={entry.enabled ? 'true' : 'false'}
+                        disabled={busy.has(entry.entryId)}
+                        aria-label={entry.enabled ? t('disable') : t('enable')}
+                        onClick={() => {
+                          void toggle(entry)
+                        }}
+                      >
+                        {busy.has(entry.entryId) ? t('toggling') : (entry.enabled ? t('disable') : t('enable'))}
+                      </button>
+                    </div>
                     {open ? (
                       <div className={css.cardDetails} id={detailId}>
                         <code className={css.entryValue} data-loader-entry>{entry.entryId}</code>

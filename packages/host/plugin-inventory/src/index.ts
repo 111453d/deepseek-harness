@@ -1,10 +1,13 @@
-/** Read-only projection of the current Cordis Loader plugin entries. */
+/** Projection of the current Cordis Loader plugin entries, with runtime enable/disable. */
 
+import { readFile } from 'node:fs/promises'
 import type { Context, FiberState } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 // Typert-generated ./typert and ./remote artifacts import Zod at runtime.
 import type {} from 'zod'
+import z from '@deepseek-ai/schemastery'
 import type {
   PluginEntryId,
   PluginFiberPhase,
@@ -39,11 +42,25 @@ const FIBER_PHASE = {
   [FIBER_STATE.UNLOADING]: 'unloading',
 } as const satisfies Record<FiberState, PluginFiberPhase>
 
+/**
+ * One YAML line of a patch-list entry's `id:` field, or null when the line
+ * does not start an entry (comment, blank, or a non-entry key).
+ */
+function patchEntryIdLine(line: string): string | null {
+  const match = /^-\s+id:\s*([^\s#]+)/.exec(line)
+  return match?.[1] ?? null
+}
+
 /** Remote-only service exposing the Loader's current non-group entry state. */
 export class PluginInventoryGateway extends TypertRemoteService {
   static inject = ['loader']
 
-  constructor(ctx: Context) {
+  static Config: z<PluginInventoryGateway.Config> = z.object({
+    /** Profile patch file the runtime toggle persists to. */
+    patchPath: z.string(),
+  })
+
+  constructor(ctx: Context, public config: PluginInventoryGateway.Config) {
     super(ctx, 'pluginInventory')
   }
 
@@ -67,6 +84,74 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     return { entries }
   }
+
+  /**
+   * Enable or disable one Loader entry. The runtime toggle applies
+   * immediately through the Loader; when a profile patch path is configured
+   * the same change is persisted there as a `disabled` override row, so the
+   * setting survives restarts (and the profile patch watcher re-applies it
+   * live). Unknown entry ids fail loudly.
+   * @param entryId - the Loader entry id to toggle.
+   * @param enabled - the desired enablement.
+   */
+  @Remote('setEnabled')
+  async setEnabled(entryId: string, enabled: boolean): Promise<void> {
+    const entry = [...this.ctx.loader.entries()].find(candidate => candidate.id === entryId)
+    if (entry === undefined) throw new Error(`plugin inventory: no loader entry ${JSON.stringify(entryId)}`)
+    // Runtime: apply through the Loader immediately.
+    await entry.update({ disabled: !enabled })
+    // Persistence: record the override in the profile patch layer.
+    const patchPath = this.config.patchPath
+    if (patchPath !== undefined) {
+      await this.persistEnablement(entryId, enabled, patchPath)
+    }
+  }
+
+  /**
+   * Read-modify-write the profile patch document under the cross-process
+   * writer lock, keeping comments and unrelated entries intact. Disabling
+   * appends (or sets `disabled: true` on) the entry's override row; enabling
+   * removes the entry's row entirely — an entry whose row carried other
+   * overrides is a hand-written composition, and removing the whole row is
+   * the only way to drop the `disabled` field the settings surface wrote.
+   * @param entryId - the Loader entry id being toggled.
+   * @param enabled - the persisted enablement.
+   */
+  private async persistEnablement(entryId: string, enabled: boolean, patchPath: string): Promise<void> {
+    await withFileLock(patchPath, async () => {
+      let text: string
+      try {
+        text = await readFile(patchPath, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        text = ''
+      }
+      const lines = text.split('\n')
+      const entryIndex = lines.findIndex(line => patchEntryIdLine(line) === entryId)
+      if (enabled) {
+        // Removing the row restores the bundle default (or the user's own
+        // hand-written value below the bundle layer).
+        if (entryIndex >= 0) {
+          // Remove the row and any following indented continuation lines.
+          let end = entryIndex + 1
+          while (end < lines.length && /^\s+(?!-)/.test(lines[end] ?? '') && (lines[end] ?? '').trim() !== '') end += 1
+          lines.splice(entryIndex, end - entryIndex)
+        }
+      } else if (entryIndex < 0) {
+        lines.push('', `- id: ${entryId}`, '  disabled: true')
+      }
+      const next = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '') + '\n'
+      if (next === text) return
+      await writeFileAtomic(patchPath, next, { mode: 0o600, dirMode: 0o700 })
+    })
+  }
 }
 
 export default PluginInventoryGateway
+
+export namespace PluginInventoryGateway {
+  export interface Config {
+    /** Profile patch file the runtime toggle persists to. */
+    patchPath?: string
+  }
+}

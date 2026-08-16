@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Plugin } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -31,7 +35,7 @@ async function harness(): Promise<{
 }
 
 describe('PluginInventoryGateway', () => {
-  it('publishes one direct list method under the pluginInventory namespace', async () => {
+  it('publishes direct list and setEnabled methods under the pluginInventory namespace', async () => {
     const { inventory } = await harness()
     expect(inventory.typertRemote).toMatchObject({
       serviceKey: 'pluginInventory',
@@ -39,6 +43,7 @@ describe('PluginInventoryGateway', () => {
     })
     expect(remoteMethods(inventory)).toEqual([
       { method: 'list', invocation: { kind: 'direct' } },
+      { method: 'setEnabled', invocation: { kind: 'direct' } },
     ])
   })
 
@@ -85,5 +90,55 @@ describe('PluginInventoryGateway', () => {
 
     await ctx.loader.remove(pendingId)
     expect(inventory.list().entries.some(entry => entry.entryId === pendingId)).toBe(false)
+  })
+
+  it('toggles a Loader entry at runtime through setEnabled', async () => {
+    const { ctx, inventory } = await harness()
+    const id = await ctx.loader.create({ name: 'cordis:active' })
+    expect(inventory.list().entries.find(entry => entry.entryId === id)?.enabled).toBe(true)
+
+    await inventory.setEnabled(id, false)
+    expect(inventory.list().entries.find(entry => entry.entryId === id)?.enabled).toBe(false)
+    expect(ctx.loader.resolve(id)?.disabled).toBe(true)
+
+    await inventory.setEnabled(id, true)
+    expect(inventory.list().entries.find(entry => entry.entryId === id)?.enabled).toBe(true)
+    expect(ctx.loader.resolve(id)?.disabled).toBe(false)
+  })
+
+  it('fails loudly for an unknown entry id', async () => {
+    const { inventory } = await harness()
+    await expect(inventory.setEnabled('no-such-entry', false))
+      .rejects.toThrow('no loader entry')
+  })
+
+  it('persists enablement to the profile patch file when configured', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-inventory-'))
+    const patchPath = join(dir, 'cordis.patch.yml')
+    writeFileSync(patchPath, [
+      '# keep this comment',
+      '- insert:',
+      '    - id: other',
+      "      name: '@example/other'",
+      '',
+    ].join('\n'))
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Loader)
+    ctx.loader.builtins.active = activePlugin
+    await ctx.plugin(PluginInventoryGateway, { patchPath })
+    const inventory = ctx.get('pluginInventory') as PluginInventoryGateway
+    const id = await ctx.loader.create({ name: 'cordis:active' })
+
+    await inventory.setEnabled(id, false)
+    const disabledText = await readFile(patchPath, 'utf8')
+    expect(disabledText).toContain(`- id: ${id}`)
+    expect(disabledText).toContain('disabled: true')
+    expect(disabledText).toContain('# keep this comment')
+
+    await inventory.setEnabled(id, true)
+    const enabledText = await readFile(patchPath, 'utf8')
+    expect(enabledText).not.toContain(`id: ${id}`)
+    expect(enabledText).toContain('# keep this comment')
   })
 })
