@@ -14,8 +14,9 @@
  *   3. The installed `@deepseek-ai/dsh` package's `lib/bin.js`.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { get as httpGet } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
@@ -44,14 +45,23 @@ const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url))
  * bundles) — then the source bin as a dev fallback, then the installed
  * package.
  */
+// ESM has no global require; the installed-package fallback below needs one.
+const require = createRequire(import.meta.url)
+
 function resolveDshEntry(): { bin: string; args: string[] } {
   const override = process.env.DSH_DESKTOP_BIN
-  if (override !== undefined && override !== '') return { bin: override, args: [] }
+  if (override !== undefined && override !== '') {
+    // A source entry (.ts) needs tsx's module pipeline: Node's native TS
+    // type-stripping cannot resolve the workspace's vendored export maps
+    // (const enums, path aliases). Built entries run directly.
+    const isSource = override.endsWith('.ts')
+    return { bin: override, args: isSource ? ['--import', 'tsx/esm'] : [] }
+  }
   // Repository checkout: prefer the built entry; the source bin needs the
   // same build plus a fully healed module fallback, so it is dev-only.
-  const repoBuilt = resolve(PACKAGE_ROOT, '../../cli/lib/bin.js')
+  const repoBuilt = resolve(PACKAGE_ROOT, '../cli/lib/bin.js')
   if (existsSync(repoBuilt)) return { bin: repoBuilt, args: [] }
-  const repoSource = resolve(PACKAGE_ROOT, '../../cli/src/bin.ts')
+  const repoSource = resolve(PACKAGE_ROOT, '../cli/src/bin.ts')
   if (existsSync(repoSource)) {
     return { bin: repoSource, args: ['--import', 'tsx/esm'] }
   }
@@ -82,13 +92,33 @@ async function waitForBackend(port: number, timeoutMs: number): Promise<void> {
 }
 
 /**
+ * Resolve the Node executable used to spawn the backend. Inside Electron,
+ * `process.execPath` is the Electron binary, not Node — spawning it with
+ * `--expose-internals` would launch another Electron instance. Prefer an
+ * explicit `NODE` env (npm/pnpm set it), then a `node` on PATH, then
+ * Electron's own runtime via `ELECTRON_RUN_AS_NODE`.
+ */
+function resolveNodeExecutable(): string {
+  const explicit = process.env.NODE
+  if (explicit !== undefined && explicit !== '') return explicit
+  const pathNode = spawnSync('node', ['--version']).status === 0 ? 'node' : undefined
+  if (pathNode !== undefined) return pathNode
+  return process.execPath
+}
+
+/**
  * Start (or restart) the backend child process. A failed spawn or a child
  * that exits before readiness rejects; the caller decides whether to surface
  * an error dialog or retry.
  */
 function startBackend(): BackendHandle {
   const { bin, args } = resolveDshEntry()
-  const child = spawn(process.execPath, [...args, bin, 'web', '--host', HOST, '--port', String(PORT)], {
+  // The backend's HMR service needs Node's internal module loader; the
+  // shipped `dsh web` launch uses the same flag.
+  const nodeBin = process.env.ELECTRON_RUN_AS_NODE === undefined
+    ? resolveNodeExecutable()
+    : process.execPath
+  const child = spawn(nodeBin, ['--expose-internals', ...args, bin, 'web', '--host', HOST, '--port', String(PORT)], {
     cwd: dirname(bin),
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env },
@@ -105,6 +135,10 @@ function startBackend(): BackendHandle {
     child.once('exit', (code, signal) => {
       const output = Buffer.concat(chunks).toString('utf8').trim()
       reject(new Error(`dsh backend exited early (code=${code ?? 'null'}, signal=${signal ?? 'null'})${output ? `:\n${output}` : ''}`))
+    })
+    // A failed spawn emits 'error' (not 'exit'); surface it the same way.
+    child.once('error', (error) => {
+      reject(new Error(`dsh backend failed to spawn: ${error.message}`))
     })
   })
   return {
@@ -130,6 +164,11 @@ function createMainWindow(): BrowserWindow {
     width: 1280,
     height: 860,
     title: 'DeepSeek Harness',
+    // Window/taskbar icon: ICO carries the multi-size set on Windows,
+    // PNG everywhere else; macOS ignores this in favour of the bundle ICNS.
+    icon: process.platform === 'win32'
+      ? resolve(PACKAGE_ROOT, 'build/icon.ico')
+      : resolve(PACKAGE_ROOT, 'build/icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: fileURLToPath(new URL('./preload.js', import.meta.url)),
