@@ -38,6 +38,9 @@
       "build/icon.png",
       "build/icon.ico"
     ],
+    "asarUnpack": [
+      "node_modules/**"
+    ],
     "linux": {
       "target": [
         "AppImage"

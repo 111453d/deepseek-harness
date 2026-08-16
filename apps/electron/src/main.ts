@@ -65,9 +65,14 @@ function resolveDshEntry(): { bin: string; args: string[] } {
   if (existsSync(repoSource)) {
     return { bin: repoSource, args: ['--import', 'tsx/esm'] }
   }
-  // Installed package layout: apps/electron/node_modules/@deepseek-ai/dsh/lib/bin.js
+  // Installed package layout: apps/electron/node_modules/@deepseek-ai/dsh/lib/bin.js.
+  // The packaged layout unpacks node_modules (asarUnpack) because the spawned
+  // backend is a plain Node child: asar files are invisible to it and
+  // app.asar is a file, not a directory (spawn ENOTDIR). Map the resolved
+  // entry onto the unpacked tree so both the binary and its cwd resolve.
   const installed = require.resolve('@deepseek-ai/dsh/lib/bin.js', { paths: [PACKAGE_ROOT] })
-  return { bin: installed, args: [] }
+  const bin = installed.replace('.asar/node_modules', '.asar.unpacked/node_modules')
+  return { bin, args: [] }
 }
 
 /** Probe the backend HTTP surface until it answers or the deadline passes. */
