@@ -689,4 +689,34 @@ describe('malformed replay and listener lifecycle', () => {
     expect(activeMeter.measure(session).logRevision).toBe(3)
     await secondFiber.dispose()
   })
+
+  it('folds appended events without rebuilding the events snapshot per chunk', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const fiber = await ctx.plugin(TokenMeter)
+    const session = ctx.sessions.create(SessionId('hot-path'))
+    ctx.tokenMeter.measure(session)
+
+    const appendChunks = (count: number): number => {
+      const start = performance.now()
+      for (let i = 0; i < count; i += 1) {
+        session.append('assistant/chunk', {
+          turn: 1,
+          step: 1,
+          chunk: { type: 'text-delta', index: 0, text: 'x' },
+        })
+      }
+      return performance.now() - start
+    }
+
+    const first = appendChunks(8_000)
+    const second = appendChunks(16_000)
+    // Doubling the appended events must stay near-linear: an eager listener
+    // that rebuilt the full events snapshot per append grew quadratically
+    // (8x here) instead of ~2x.
+    expect(second).toBeLessThan(first * 3)
+    // The replay cursor reached the durable tail through the incremental path.
+    expect(ctx.tokenMeter.measure(session).logRevision).toBe(session.seq)
+    await fiber.dispose()
+  })
 })

@@ -92,8 +92,8 @@ export class TokenMeter extends Service {
 
     // Readers catch up independently, while eager observation bounds ordinary
     // read latency without creating state for sessions no consumer has read.
-    ctx.on('session/event', (session) => {
-      if (this.states.has(session)) this._sync(session)
+    ctx.on('session/event', (session, event) => {
+      if (this.states.has(session)) this._syncEvent(session, event)
     })
   }
 
@@ -156,6 +156,24 @@ export class TokenMeter extends Service {
     return estimateMessage(message)
   }
 
+  /**
+   * Eagerly fold one just-appended event into an observed session without
+   * rebuilding the events snapshot: the carried event is the same frozen
+   * object that entered the log. A seq mismatch means another listener's
+   * measure advanced the cursor, or publication left a gap, so the full
+   * catch-up runs instead - one event is never folded twice.
+   */
+  private _syncEvent(session: Session, event: SessionEvent): void {
+    const state = this.states.get(session)
+    if (state === undefined) return
+    if (event.seq !== state.consumedEvents) {
+      this._sync(session)
+      return
+    }
+    this._foldEvent(session, state, event)
+    state.consumedEvents += 1
+  }
+
   /** Catch one session's fold up to the current durable tail. */
   private _sync(session: Session): ReplayState {
     let state = this.states.get(session)
@@ -171,6 +189,10 @@ export class TokenMeter extends Service {
       this.states.set(session, state)
     }
 
+    // The hot path is already caught up: `seq` reads the log length directly,
+    // while touching `events` would rebuild the whole snapshot after every
+    // append (quadratic in long sessions).
+    if (state.consumedEvents >= session.seq) return state
     while (state.consumedEvents < session.events.length) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- contiguous session seqs index the durable log
       const event = session.events[state.consumedEvents]!
