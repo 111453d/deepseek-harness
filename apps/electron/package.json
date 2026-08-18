@@ -15,8 +15,9 @@
     "start": "electron .",
     "build": "tsc -p tsconfig.json",
     "icons": "node scripts/generate-icons.mjs",
-    "pack": "pnpm run build && electron-builder --dir",
-    "dist": "pnpm run build && electron-builder"
+    "ensure-landlock": "node scripts/ensure-landlock.mjs",
+    "pack": "pnpm run ensure-landlock && pnpm run build && electron-builder --dir",
+    "dist": "pnpm run ensure-landlock && pnpm run build && electron-builder"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "workspace:^"
