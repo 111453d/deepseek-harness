@@ -43,6 +43,7 @@ packages/util/atomic-write/src/index.js.map
 packages/util/atomic-write/src/index.d.ts
 packages/util/atomic-write/src/index.d.ts.map
 .artifacts/
+.dsh-build/
 .playwright-mcp/
 .orig
 .worktrees/
