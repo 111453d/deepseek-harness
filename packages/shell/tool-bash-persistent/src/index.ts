@@ -21,7 +21,7 @@ const TIMEOUT_CODE = 'PERSISTENT_BASH_TIMEOUT'
 const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
 
-const DEFAULT_DESCRIPTION = 'Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
+const DEFAULT_DESCRIPTION = '在持久 bash 会话中运行命令,状态跨调用保留'
 
 interface ResolvedConfig {
   backendType: string

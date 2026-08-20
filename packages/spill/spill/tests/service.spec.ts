@@ -9,8 +9,8 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
-import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
+import { SpillId, SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
+import type { ReadTextSpill, SaveTextSpill, SpillRef, SpillText } from '@deepseek-ai/dsh-spill'
 
 /** Minimal concrete backend: records the last request, returns a fixed ref. */
 class StubStore extends SpillStore {
@@ -19,10 +19,15 @@ class StubStore extends SpillStore {
   async saveText(input: SaveTextSpill): Promise<SpillRef> {
     this.last = input
     return {
+      id: SpillId('stub-id'),
       locator: SpillLocator(`/stub/${input.suggestedName}`),
       bytes: Buffer.byteLength(input.content, 'utf8'),
       retrievalHint: 'Use the stub reader.',
     }
+  }
+
+  async readText(_input: ReadTextSpill): Promise<SpillText> {
+    throw new Error('stub readText is not exercised')
   }
 }
 
@@ -40,7 +45,7 @@ describe('spill seam', () => {
     const ctx = new Context()
     await ctx.plugin(StubStore)
     const ref = await ctx.spillStore.saveText(request('hello'))
-    expect(ref).toEqual({ locator: '/stub/web_fetch.txt', bytes: 5, retrievalHint: 'Use the stub reader.' })
+    expect(ref).toEqual({ id: 'stub-id', locator: '/stub/web_fetch.txt', bytes: 5, retrievalHint: 'Use the stub reader.' })
     expect((ctx.spillStore as StubStore).last?.content).toBe('hello')
   })
 

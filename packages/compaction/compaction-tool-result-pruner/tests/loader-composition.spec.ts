@@ -56,6 +56,8 @@ describe('compaction-tool-result-pruner real Loader composition', () => {
       thresholdChars: 100,
       headChars: 20,
       tailChars: 10,
+      retainRecentToolRounds: 10,
+      retainReasoningRounds: 5,
     })
   })
 

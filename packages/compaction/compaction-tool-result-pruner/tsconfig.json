@@ -9,9 +9,12 @@
     { "path": "../../../vendor/cosmokit" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
+    { "path": "../../core/tools" },
     { "path": "../../llm/llm" },
     { "path": "../../llm/token-meter" },
-    { "path": "../../core/session" },
+    { "path": "../../spill/spill" },
     { "path": "../compaction" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]

@@ -123,7 +123,9 @@ function startBackend(): BackendHandle {
   const nodeBin = process.env.ELECTRON_RUN_AS_NODE === undefined
     ? resolveNodeExecutable()
     : process.execPath
-  const child = spawn(nodeBin, ['--expose-internals', ...args, bin, 'web', '--host', HOST, '--port', String(PORT)], {
+  // The shell hosts the UI in its own BrowserWindow; `--no-open` keeps the
+  // backend from also opening the default browser.
+  const child = spawn(nodeBin, ['--expose-internals', ...args, bin, 'web', '--host', HOST, '--port', String(PORT), '--no-open'], {
     cwd: dirname(bin),
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env },

@@ -10,7 +10,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { mkdir, open } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -64,6 +64,15 @@ export function encodeSegment(raw: string): string {
 /* jscpd:ignore-end */
 
 /**
+ * The short stable directory hash of a session id.
+ * @param sessionId The owning session id to hash.
+ * @returns A 12-hex-digit stable hash.
+ */
+export function sessionHash(sessionId: string): string {
+  return createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
+}
+
+/**
  * The session-scoped directory: `<root>/session-<hash(sessionId)>`, a short stable hash.
  *
  * @param root The spill root directory.
@@ -71,8 +80,7 @@ export function encodeSegment(raw: string): string {
  * @returns The absolute session-scoped spill directory path.
  */
 export function sessionDir(root: string, sessionId: string): string {
-  const hash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
-  return join(root, `session-${hash}`)
+  return join(root, `session-${sessionHash(sessionId)}`)
 }
 
 /** Options for {@link saveTextFile} — the resolved root and the request fields the store needs. */
@@ -91,6 +99,8 @@ export interface SaveTextOptions {
 export interface SavedText {
   path: string
   bytes: number
+  /** Opaque artifact id: `<sessionHash>-<randomHex>`, resolvable by readTextFile. */
+  id: string
 }
 
 /**
@@ -108,7 +118,8 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   const dir = sessionDir(options.root, options.sessionId)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const safeName = encodeSegment(options.suggestedName)
-  const path = join(dir, `${randomBytes(6).toString('hex')}-${safeName}`)
+  const random = randomBytes(6).toString('hex')
+  const path = join(dir, `${random}-${safeName}`)
   const bytes = Buffer.byteLength(options.content, 'utf8')
   const handle = await open(path, 'wx', 0o600)
   try {
@@ -116,5 +127,72 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   } finally {
     await handle.close()
   }
-  return { path, bytes }
+  return { path, bytes, id: `${sessionHash(options.sessionId)}-${random}` }
+}
+
+/** Default maximum UTF-8 bytes returned by one `readTextFile` call. */
+export const DEFAULT_READ_LIMIT = 65536
+
+/** Options for {@link readTextFile} — the resolved root plus the requested slice. */
+export interface ReadTextOptions {
+  /** The spill root directory (configured or the lazy private default). */
+  root: string
+  /** The opaque artifact id returned by {@link saveTextFile}. */
+  id: string
+  /** UTF-8 byte offset to start reading at. */
+  offset: number
+  /** Maximum UTF-8 bytes to return. */
+  limit: number
+}
+
+/** The bounded slice of one saved spill file. */
+export interface ReadTextResult {
+  text: string
+  bytes: number
+  truncated: boolean
+}
+
+/**
+ * Slice a UTF-8 buffer at byte boundaries without splitting a code point: the
+ * returned string never contains U+FFFD replacement characters from a
+ * mid-codepoint cut.
+ */
+function sliceUtf8(buffer: Buffer, start: number, end: number): string {
+  let from = Math.max(0, Math.min(start, buffer.length))
+  let to = Math.max(from, Math.min(end, buffer.length))
+  while (from < to && isContinuationByte(buffer, from)) from += 1
+  while (to > from && isContinuationByte(buffer, to)) to -= 1
+  return buffer.subarray(from, to).toString('utf8')
+}
+
+/** True when the byte at `index` continues a multi-byte UTF-8 code point; an out-of-range read is not a continuation. */
+function isContinuationByte(buffer: Buffer, index: number): boolean {
+  const byte = buffer.at(index)
+  return byte !== undefined && (byte & 0xc0) === 0x80
+}
+
+/**
+ * Read one saved spill artifact by its opaque id. The id encodes the session
+ * directory hash and the file's random prefix, so the artifact resolves
+ * without any session context.
+ * @param options the root plus the id and byte slice to read.
+ * @returns the requested slice, total byte length, and truncation flag.
+ * @throws when the id format is unknown or no artifact matches it.
+ */
+export async function readTextFile(options: ReadTextOptions): Promise<{ text: string; bytes: number; truncated: boolean }> {
+  const match = /^([0-9a-f]{12})-([0-9a-f]{12})$/.exec(options.id)
+  if (match === null) throw new Error(`spill-local: unknown spill id "${options.id}"`)
+  const dir = join(options.root, `session-${match[1]}`)
+  let entries: string[]
+  try {
+    entries = await readdir(dir)
+  } catch (error: unknown) {
+    throw new Error(`spill-local: unknown spill id "${options.id}"`, { cause: error })
+  }
+  const name = entries.find(entry => entry.startsWith(`${match[2]}-`))
+  if (name === undefined) throw new Error(`spill-local: unknown spill id "${options.id}"`)
+  const buffer = await readFile(join(dir, name))
+  const bytes = buffer.length
+  const text = sliceUtf8(buffer, options.offset, options.offset + options.limit)
+  return { text, bytes, truncated: options.offset + options.limit < bytes }
 }

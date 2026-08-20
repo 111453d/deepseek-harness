@@ -32,7 +32,7 @@
     "appId": "ai.deepseek.harness",
     "productName": "DeepSeek Harness",
     "executableName": "dsh-desktop",
-    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "artifactName": "DeepSeek_Harness-${version}-${arch}.${ext}",
     "files": [
       "lib/**/*",
       "package.json",

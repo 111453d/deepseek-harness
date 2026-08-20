@@ -304,7 +304,7 @@ describe('registration', () => {
     const { ctx } = await setup()
     const schema = ctx.tools.schemas().find(s => s.name === 'pwsh')
     expect(schema).toBeDefined()
-    expect(schema?.description).toContain('PowerShell command')
+    expect(schema?.description).toContain('PowerShell')
     expect(schema?.parameters.properties).toMatchObject({
       command: { type: 'string' },
       description: { type: 'string' },
@@ -557,11 +557,13 @@ describe('sandbox escalation through ctx.approval', () => {
     const schema = ctx.tools.schemas().find(item => item.name === 'pwsh')!
     const properties = schema.parameters.properties as Record<string, { enum?: string[] }>
     expect(properties['sandbox_permissions']?.enum).toEqual(['workspace-write', 'danger-full-access'])
-    expect(schema.description).toContain('approval prompt')
-    expect(schema.description).toContain('ConstrainedLanguage')
-    expect(schema.description).toContain('workspace-write stays in FullLanguage')
-    expect(schema.description).toContain('In both confined modes, programs cannot open named pipes')
-    expect(schema.description).toContain('fails with EPERM')
+    expect(schema.description).toContain('沙箱受限需审批')
+    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
+    expect(prompt).toContain('approval prompt')
+    expect(prompt).toContain('ConstrainedLanguage')
+    expect(prompt).toContain('workspace-write stays in FullLanguage')
+    expect(prompt).toContain('In both confined modes, programs cannot open named pipes')
+    expect(prompt).toContain('fails with EPERM')
 
     for (const args of [
       { command: 'Write-Output ok', description: 'd', sandbox_permissions: 'workspace-write' },
@@ -788,7 +790,7 @@ describe('background execution through the job runtime', () => {
     const schema = ctx.tools.schemas().find(s => s.name === 'pwsh')!
     expect(Object.keys(schema.parameters.properties as Record<string, unknown>))
       .toEqual(['command', 'description', 'timeoutMs', 'workdir'])
-    expect(schema.description).toContain('Background execution is not available')
+    expect(schema.description).toContain('后台不可用')
     expect(schema.description).not.toContain('run_in_background')
 
     // Schema omission is advertising; execution must also enforce the opt-out.

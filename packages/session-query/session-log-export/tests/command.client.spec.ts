@@ -17,7 +17,7 @@ describe('/export Web download command', () => {
 
     expect(descriptor).toMatchObject({
       name: 'export',
-      description: 'Download this Session log as a ZIP archive',
+      description: '下载本会话日志为 ZIP 归档',
     })
     const invoke = (rawInput: string) => descriptor?.handler({ rawInput } as CommandInvocation)
     await expect(invoke('')).resolves.toEqual({

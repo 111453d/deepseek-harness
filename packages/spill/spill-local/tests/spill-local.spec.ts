@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { SpillId } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill } from '@deepseek-ai/dsh-spill'
-import LocalSpillStore, { encodeSegment, privateRoot, saveTextFile, sessionDir } from '@deepseek-ai/dsh-spill-local'
+import LocalSpillStore, { encodeSegment, privateRoot, readTextFile, saveTextFile, sessionDir } from '@deepseek-ai/dsh-spill-local'
 
 let root: string
 
@@ -141,5 +142,56 @@ describe('LocalSpillStore service', () => {
     const filePath = (await saveTextFile({ root, sessionId: 's', suggestedName: 'f', content: 'x' })).path
     await ctx.plugin(LocalSpillStore, { root: filePath })
     await expect(ctx.spillStore.saveText(request())).rejects.toThrow()
+  })
+})
+describe('readTextFile', () => {
+  it('resolves a saved artifact by its opaque id and returns the full text', async () => {
+    const saved = await saveTextFile({ root, sessionId: 'sess-1', suggestedName: 'r.txt', content: 'hello world' })
+    const read = await readTextFile({ root, id: saved.id, offset: 0, limit: 65536 })
+    expect(read.text).toBe('hello world')
+    expect(read.bytes).toBe(Buffer.byteLength('hello world', 'utf8'))
+    expect(read.truncated).toBe(false)
+  })
+
+  it('slices by byte offset and limit and reports truncation', async () => {
+    const saved = await saveTextFile({ root, sessionId: 'sess-1', suggestedName: 'r.txt', content: '0123456789' })
+    const read = await readTextFile({ root, id: saved.id, offset: 3, limit: 4 })
+    expect(read.text).toBe('3456')
+    expect(read.bytes).toBe(10)
+    expect(read.truncated).toBe(true)
+  })
+
+  it('does not split a multibyte code point at slice boundaries', async () => {
+    const saved = await saveTextFile({ root, sessionId: 'sess-1', suggestedName: 'r.txt', content: 'a😀b' })
+    // 😀 is 4 UTF-8 bytes (indices 1-4); starting inside it must land on the
+    // next complete code point instead of emitting U+FFFD.
+    const read = await readTextFile({ root, id: saved.id, offset: 2, limit: 10 })
+    expect(read.text).not.toContain('\uFFFD')
+    expect(read.text).toBe('b')
+  })
+
+  it('rejects an unknown or malformed id', async () => {
+    await expect(readTextFile({ root, id: 'deadbeefdead-cafebabecafe', offset: 0, limit: 10 })).rejects.toThrow(/unknown spill id/)
+    await expect(readTextFile({ root, id: 'nonsense', offset: 0, limit: 10 })).rejects.toThrow(/unknown spill id/)
+  })
+
+  it('clamps an out-of-range offset to the artifact length', async () => {
+    const saved = await saveTextFile({ root, sessionId: 'sess-1', suggestedName: 'r.txt', content: 'abc' })
+    const read = await readTextFile({ root, id: saved.id, offset: 99, limit: 10 })
+    expect(read.text).toBe('')
+    expect(read.truncated).toBe(false)
+  })
+})
+
+describe('LocalSpillStore readText', () => {
+  it('reads back the artifact saved through the service by its opaque id', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LocalSpillStore, { root })
+    const ref = await ctx.spillStore.saveText(request({ content: 'stored body' }))
+    expect(ref.id).toMatch(/^[0-9a-f]{12}-[0-9a-f]{12}$/)
+    const read = await ctx.spillStore.readText({ id: SpillId(ref.id) })
+    expect(read.text).toBe('stored body')
+    expect(read.bytes).toBe(11)
+    expect(read.truncated).toBe(false)
   })
 })
