@@ -128,7 +128,7 @@ sandbox, which binds `/nix` and provides the FHS `ld.so.cache`, so no
 env -i HOME="$HOME" PATH=/run/current-system/sw/bin:/run/wrappers/bin \
   DISPLAY=:0 XAUTHORITY=/run/user/1000/xauth_* XDG_RUNTIME_DIR=/run/user/1000 \
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-  "./DeepSeek Harness-0.1.0-rc.5-x86_64.AppImage" --disable-gpu
+  "./DeepSeek Harness-0.1.0-rc.8-x86_64.AppImage" --disable-gpu
 # expect: backend listens on 127.0.0.1:3080, BrowserWindow appears
 ```
 
