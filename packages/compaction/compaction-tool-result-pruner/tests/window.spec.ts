@@ -275,9 +275,10 @@ describe('pointer text and read_spill tool', () => {
     expect(pointer).toContain('read_spill id=mem-9 查看全文')
   })
 
-  it('builds the reasoning pointer with byte count and id', () => {
+  it('builds the reasoning pointer with byte count, first-line preview, and id', () => {
     const ref: SpillRef = { id: SpillId('mem-10'), locator: SpillLocator('mem://10'), bytes: 42, retrievalHint: '' }
-    expect(reasoningPointer(ref)).toBe('(思考已转存:42 字节。read_spill id=mem-10 查看全文)')
+    expect(reasoningPointer(ref, '')).toBe('(思考已转存:42 字节。read_spill id=mem-10 查看全文)')
+    expect(reasoningPointer(ref, 'first line\nsecond line')).toBe('(思考已转存:42 字节。首行:first line。read_spill id=mem-10 查看全文)')
   })
 
   it('registers read_spill and retrieves a spilled artifact by its opaque id', async () => {
@@ -296,5 +297,15 @@ describe('pointer text and read_spill tool', () => {
     })
     const text = executed.content.filter(block => block.type === 'text').map(block => block.text).join('')
     expect(text).toContain('secret body')
+  })
+
+  it('registers read_spill when the tools service arrives after the pruner fiber', async () => {
+    const ctx = new Context()
+    void new TokenMeter(ctx)
+    void new ToolResultPruner(ctx)
+    expect(ctx.get('tools')).toBeUndefined()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    expect(ctx.get('tools')!.get('read_spill')).toBeDefined()
   })
 })

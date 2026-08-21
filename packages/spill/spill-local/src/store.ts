@@ -9,23 +9,30 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { mkdir, open, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 
 let defaultRoot: string | undefined
 
 /**
- * The default spill root: a private (0700) per-process directory under the OS
- * tmpdir, created lazily. Predictable world-readable paths would let other
- * local users read spilled tool output or pre-create symlinks; `mkdtemp` gives
- * an unpredictable suffix and 0700 semantics.
+ * The default spill root: the private (0700) `spill` directory under the
+ * harness home (`~/.dsh/spill`, honoring `$DSH_HOME`), created lazily.
+ * Window pointers stay resolvable across process restarts: the root is
+ * stable per machine, unlike a per-process tmpdir, and each session's
+ * directory is derived from the durable session id. Predictable
+ * world-readable paths would let other local users read spilled tool output
+ * or pre-create symlinks, so the root keeps 0700 semantics.
  *
- * @returns The lazily-created private spill root.
+ * @returns The lazily-created persistent private spill root.
  */
 export function privateRoot(): string {
-  defaultRoot ??= mkdtempSync(join(tmpdir(), 'dsh-spill-'))
+  defaultRoot ??= (() => {
+    const root = dshHomePath('spill')
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    return root
+  })()
   return defaultRoot
 }
 

@@ -117,12 +117,27 @@ export class ToolResultPruner extends Service {
   }
 
   /**
-   * Register the `read_spill` retrieval tool when a tool registry exists: it
-   * reads a spilled artifact by the opaque id embedded in window pointers.
+   * Register the `read_spill` retrieval tool in sync with the tool registry:
+   * it reads a spilled artifact by the opaque id embedded in window pointers.
+   * The Loader activates entries in parallel, so the `tools` service can
+   * appear after this fiber; the listener is attached before the presence
+   * check so no synchronous registration is missed (same ordering as the
+   * `tool-subagent` provider handling), and registration is idempotent.
    */
   private _registerReadSpillTool(): void {
+    const { ctx } = this
+    ctx.on('internal/service', (name) => {
+      if (name !== 'tools') return
+      this._syncReadSpillTool()
+    })
+    this._syncReadSpillTool()
+  }
+
+  /** Idempotent registration: register the tool exactly once while `tools` is present. */
+  private _syncReadSpillTool(): void {
     const tools = this.ctx.get('tools')
     if (tools === undefined) return
+    if (tools.get('read_spill') !== undefined) return
     tools.register(defineTool({
       name: 'read_spill',
       description: '读取已转存的工具结果或思考全文',
@@ -383,7 +398,7 @@ export class ToolResultPruner extends Service {
       text,
     )
     if (ref === undefined) return undefined
-    const pointer = reasoningPointer(ref)
+    const pointer = reasoningPointer(ref, text)
     const newContent: ContentBlock[] = []
     let inserted = false
     for (const block of message.content) {
@@ -513,9 +528,14 @@ export function toolResultPointer(text: string, ref: SpillRef, isError: boolean 
   return `(结果已转存:${parts.join(',')}${linesPart}。read_spill id=${ref.id} 查看全文)`
 }
 
-/** Build the pointer text for a windowed reasoning round. */
-export function reasoningPointer(ref: SpillRef): string {
-  return `(思考已转存:${ref.bytes} 字节。read_spill id=${ref.id} 查看全文)`
+/**
+ * Build the pointer text for a windowed reasoning round: byte size plus a
+ * first-line preview so the model can judge relevance before retrieving.
+ */
+export function reasoningPointer(ref: SpillRef, text: string): string {
+  const first = clipLine(firstLineOf(text))
+  const preview = first.length > 0 ? `。首行:${first}` : ''
+  return `(思考已转存:${ref.bytes} 字节${preview}。read_spill id=${ref.id} 查看全文)`
 }
 
 /** The first line of a multi-line string, or the whole string. */

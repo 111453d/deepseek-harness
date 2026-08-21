@@ -21,8 +21,10 @@ let root: string
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dsh-spill-test-'))
+  process.env.DSH_HOME = join(root, 'home')
 })
 afterEach(() => {
+  delete process.env.DSH_HOME
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -106,9 +108,10 @@ describe('saveTextFile', () => {
 })
 
 describe('privateRoot', () => {
-  it('is a stable absolute directory under the temp dir', () => {
+  it('is a stable 0700 directory under the harness home, surviving process restarts', () => {
     const first = privateRoot()
-    expect(isAbsolute(first)).toBe(true)
+    expect(first).toBe(join(process.env.DSH_HOME!, 'spill'))
+    expect(statSync(first).mode & 0o777).toBe(0o700)
     expect(privateRoot()).toBe(first)
   })
 })
