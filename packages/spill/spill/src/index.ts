@@ -5,20 +5,20 @@
  * subclass {@link SpillStore} and register as the `spillStore` service;
  * `@deepseek-ai/dsh-spill-local` (host filesystem) is the first.
  *
- * The Service Definition is deliberately minimal: `saveText` and nothing else. It owns NO
- * retention policy (that is `@deepseek-ai/dsh-output-retention`), NO tool-result
- * replacement (that is `@deepseek-ai/dsh-spill-policy`), and NO retrieval or
- * search API. The backend supplies the locator and retrieval hint appropriate
- * for its storage substrate.
+ * The Service Definition is deliberately narrow: `saveText` persists and
+ * `readText` reads back by opaque id. It owns NO retention policy (that is
+ * `@deepseek-ai/dsh-output-retention`), NO tool-result replacement (that is
+ * `@deepseek-ai/dsh-spill-policy`), and NO search API. The backend supplies the
+ * locator, opaque id, and retrieval hint appropriate for its storage substrate.
  *
  * @module @deepseek-ai/dsh-spill
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { SaveTextSpill, SpillRef } from './types.ts'
+import type { ReadTextSpill, SaveTextSpill, SpillRef, SpillText } from './types.ts'
 
-export { SpillLocator } from './types.ts'
-export type { SaveTextSpill, SpillOwner, SpillRef, SpillSource } from './types.ts'
+export { SpillId, SpillLocator } from './types.ts'
+export type { ReadTextSpill, SaveTextSpill, SpillOwner, SpillRef, SpillSource, SpillText } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -53,6 +53,14 @@ export abstract class SpillStore extends Service {
    * @returns the saved artifact's {@link SpillRef}; rejects on a storage failure.
    */
   abstract saveText(input: SaveTextSpill): Promise<SpillRef>
+
+  /**
+   * Read a bounded slice of a previously saved artifact by its opaque id.
+   * @param input - the artifact id plus optional UTF-8 byte offset and limit.
+   * @returns the requested slice plus the artifact's total byte length; rejects
+   * when the id is unknown or the backend cannot read the artifact.
+   */
+  abstract readText(input: ReadTextSpill): Promise<SpillText>
 }
 
 export default SpillStore

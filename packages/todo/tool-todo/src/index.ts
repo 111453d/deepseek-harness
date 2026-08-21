@@ -42,29 +42,6 @@ export const Config: z<Config> = z.object({
   allowParallelInProgress: z.boolean().required(),
 })
 
-const DESCRIPTION_HEAD =
-  'Record and update a structured task list for the current work. Send the ENTIRE '
-  + 'list every call — it REPLACES the previous list (there are no partial updates, '
-  + 'no per-item edits). Use it to plan multi-step work and show progress: add one '
-  + 'todo per concrete step before you start. '
-
-const DESCRIPTION_PARALLEL =
-  'Mark every todo being actively worked '
-  + 'on `in_progress` — several at once when work genuinely runs in parallel (e.g. '
-  + 'concurrent subagents or background commands), one for sequential work; while '
-  + 'work remains, at least one task should be `in_progress`. '
-
-const DESCRIPTION_SINGLE =
-  'Keep AT MOST ONE todo `in_progress` at a '
-  + 'time; while work remains, exactly one active task should be `in_progress`. '
-
-const DESCRIPTION_TAIL =
-  'Mark a todo '
-  + '`completed` the moment it is done (do not batch completions), and allow no '
-  + '`in_progress` item only once all work is complete. Skip the list for trivial '
-  + 'single-step tasks. Statuses: `pending` (not started), `in_progress` (being '
-  + 'worked on now), `completed` (finished).'
-
 /**
  * The model-facing description for one activation. The active-status clause is the only part that
  * varies, because it is the only instruction the parallel policy changes.
@@ -72,9 +49,9 @@ const DESCRIPTION_TAIL =
  * @returns the composed tool description.
  */
 function describe(allowParallel: boolean): string {
-  return DESCRIPTION_HEAD
-    + (allowParallel ? DESCRIPTION_PARALLEL : DESCRIPTION_SINGLE)
-    + DESCRIPTION_TAIL
+  return allowParallel
+    ? '记录并更新任务列表,可多个并行'
+    : '记录并更新任务列表,单一进行中'
 }
 
 /**

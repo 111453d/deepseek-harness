@@ -20,8 +20,8 @@ import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollectedOutputs, SubprocessHandle, SubprocessOutcome, SubprocessOutputRead, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { rgPath } from '@vscode/ripgrep'
-import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
-import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
+import { SpillId, SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
+import type { ReadTextSpill, SaveTextSpill, SpillRef, SpillText } from '@deepseek-ai/dsh-spill'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
 import {
   buildGlobCommand,
@@ -173,10 +173,15 @@ class FakeSpill extends SpillStore {
     if (this.failWith) return Promise.reject(this.failWith)
     this.saves.push(input)
     return Promise.resolve({
+      id: SpillId('fake-id'),
       locator: SpillLocator(`/spill/${input.suggestedName}`),
       bytes: Buffer.byteLength(input.content, 'utf8'),
       retrievalHint: 'Use the fake retrieval hint.',
     })
+  }
+
+  override readText(_input: ReadTextSpill): Promise<SpillText> {
+    return Promise.reject(new Error('fake readText is not implemented'))
   }
 }
 

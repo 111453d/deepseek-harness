@@ -96,7 +96,7 @@ describe('@deepseek-ai/dsh-command-goal registration', () => {
 
     expect(test.ctx.commands.list(test.agent)).toContainEqual({
       name: 'goal',
-      description: 'set or view the goal for a long-running task',
+      description: '设置或查看长期任务目标',
       input: { hint: '[<objective>|clear|edit <objective>|pause|resume]', images: true },
     })
     expect(test.ctx.commands.find(test.agent, 'goal')).toBeDefined()

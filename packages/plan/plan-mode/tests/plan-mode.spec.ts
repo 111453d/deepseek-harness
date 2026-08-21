@@ -759,7 +759,7 @@ describe('exit_plan_mode', () => {
     const ctx = await setup()
     const schema = ctx.tools.schemas().find(entry => entry.name === EXIT_PLAN_MODE)
     const parameters = schema?.parameters as { required?: string[]; properties?: Record<string, unknown> }
-    expect(schema?.description).toMatch(/^Use only in plan mode\./)
+    expect(schema?.description).toContain('退出计划模式')
     expect(Object.keys(parameters.properties ?? {})).toEqual(['plan'])
     expect(parameters.required).toEqual(['plan'])
   })

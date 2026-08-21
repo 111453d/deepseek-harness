@@ -163,7 +163,7 @@ describe('@deepseek-ai/dsh-command-compact registration', () => {
     expect(loader.unwrapExports(commandCompact)).toBe(commandCompact)
     expect(test.ctx.commands.list(test.agent)).toContainEqual({
       name: 'compact',
-      description: 'Compact older conversation history',
+      description: '压缩较早的对话历史',
     })
 
     await test.plugin.dispose()

@@ -363,6 +363,8 @@
         thresholdChars: 8192
         headChars: 4096
         tailChars: 1024
+        retainRecentToolRounds: 10
+        retainReasoningRounds: 5
 
     - id: tool-todo
       name: '@deepseek-ai/dsh-tool-todo'

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The replay-safe model-free pruning service (`ctx.toolResultPruner`). It rewrites over-budget `tool/result` surface nodes to a bounded head, a fixed omission marker, and a bounded tail while retaining the full original event in the append-only session log.
+The replay-safe model-free pruning service (`ctx.toolResultPruner`). It rewrites over-budget `tool/result` surface nodes to a bounded head, a fixed omission marker, and a bounded tail while retaining the full original event in the append-only session log, and rounds out-of-window tool results and reasoning blocks into retrievable spill pointers (`read_spill`) under the `dsh-spill` seam.
 
 This is a concrete companion to [`dsh-compaction-basic`](../compaction-basic/README.md), not a compaction backend or model-facing tool. Compact-basic reads it through optional `ctx.get('toolResultPruner')`, so either package remains independently composable.
 
@@ -16,6 +16,8 @@ The method throws synchronously when the session rejects a replacement. Replacem
 
 Every emitted result has exactly the configured head budget, fixed marker, and tail budget in text code points, is no larger than `thresholdChars`, and is strictly smaller than the triggering input. A second pass therefore emits no replacement.
 
+`windowSession(session)` runs at `agent/pre-step` (prepend) and rounds the surface by rounds instead of bytes: tool results keep the newest `retainRecentToolRounds` distinct `turn:step` rounds inline, reasoning blocks keep the newest `retainReasoningRounds` rounds, and anything older is spilled through `ctx.get('spillStore')` and replaced by a pointer. The replacement keeps the same message shape as pruning (one appended event, `sourceEventSeqs` preserved, idempotent). The `read_spill` retrieval tool registers when the `tools` service appears (listener on `internal/service` before a presence check, registration idempotent); without `tools`, windowing still works and pointers are simply not resolvable. Pointer text carries byte count, first-line preview for reasoning, first/last-line preview for tool results, and the opaque spill id. The original events remain in the durable log, so spill files are retrieval copies, not the source of truth.
+
 ## Config
 
 Unrecognized keys fail at plugin construction. Resolved config is detached and deeply immutable.
@@ -25,6 +27,8 @@ Unrecognized keys fail at plugin construction. Resolved config is detached and d
 | `thresholdChars` | no (default `8192`) | Prune when combined text exceeds this many Unicode code points. |
 | `headChars` | no (default `4096`) | Leading Unicode code points retained. |
 | `tailChars` | no (default `1024`) | Trailing Unicode code points retained. |
+| `retainRecentToolRounds` | no (default `10`) | Newest distinct `turn:step` tool-result rounds kept inline; older rounds spill to pointers. |
+| `retainReasoningRounds` | no (default `5`) | Newest assistant messages containing reasoning kept inline; older reasoning blocks spill to pointers. |
 
 All values are integers; the threshold is positive and head/tail are non-negative. `headChars + marker + tailChars` must fit within `thresholdChars`, so a valid configuration can prune every over-budget result without growth or repeated rewriting.
 
@@ -51,9 +55,13 @@ Once a compaction trigger qualifies, future requests see the retained head, `\n\
 
 Each rewritten tool result has at most `thresholdChars` text code points. Pruning itself makes no model call; compaction-basic skips summarization when the remeasured request falls below pressure, otherwise the summarizer reads the pruned surface.
 
+### Windowed pointer
+
+Out-of-window tool results and reasoning blocks become pointer text carrying byte count, a preview, and the opaque spill id; the model calls `read_spill` on the id to retrieve the full content, which re-enters the window as a new `tool/result` event subject to the same rounds and byte rules.
+
 #### KV Cache effect
 
-Replacing an earlier result invalidates reuse from the first changed token. The pruned prefix is eligible for reuse while its route, envelope, and preceding history remain identical.
+Replacing an earlier result invalidates reuse from the first changed token. The pruned prefix is eligible for reuse while its route, envelope, and preceding history remain identical; a windowing pass that does not change the surface keeps the cache intact.
 
 ## Known Limitations and Deferred Work
 

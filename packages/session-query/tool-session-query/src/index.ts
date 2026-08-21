@@ -65,7 +65,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_search',
-    description: 'Search prior sessions in the caller workspace and return the strongest matching event from each session.',
+    description: '搜索历史会话并返回最强匹配事件',
     parameters: toolInput.sessionSearchParameters,
     output: TEXT_OUTPUT,
     timeoutMs: resolved.searchTimeoutMs,
@@ -75,7 +75,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_event_search',
-    description: 'Search prior events in one authorized session; the current session excludes the step performing this call.',
+    description: '搜索指定会话的历史事件',
     parameters: toolInput.eventSearchParameters,
     output: TEXT_OUTPUT,
     timeoutMs: resolved.searchTimeoutMs,
@@ -85,7 +85,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_trace',
-    description: 'Read the authorized session lineage around one session, including complete visible ancestor and descendant relationships.',
+    description: '读取会话谱系与祖先后代关系',
     parameters: toolInput.targetSessionParameter,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -95,7 +95,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_event_trace',
-    description: 'Read every direct replacement and relationship to a cited source event for one event in an authorized session.',
+    description: '读取事件的替换与引用关系',
     parameters: {
       ...toolInput.targetSessionParameter,
       seq: { type: 'integer', required: true, description: 'Target event sequence number.' },
@@ -108,7 +108,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_event_read',
-    description: 'Read one full unabridged event and optional neighboring raw-event summaries from an authorized session.',
+    description: '读取单个完整事件及邻近摘要',
     parameters: {
       ...toolInput.targetSessionParameter,
       seq: { type: 'integer', required: true, description: 'Target event sequence number.' },

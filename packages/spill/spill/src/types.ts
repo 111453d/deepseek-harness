@@ -28,6 +28,23 @@ export function SpillLocator(locator: string): SpillLocator {
 }
 
 /**
+ * Opaque stable identifier for one spilled artifact, resolvable through
+ * {@link SpillStore.readText}. A backend produces its own id; consumers render
+ * it verbatim inside pointers and never parse it.
+ */
+export type SpillId = Branded<'SpillId'>
+
+/**
+ * Brand a string as a {@link SpillId}.
+ *
+ * @param id The backend-produced id string to brand.
+ * @returns The branded spill id.
+ */
+export function SpillId(id: string): SpillId {
+  return id as SpillId
+}
+
+/**
  * Save-time storage namespace for a spilled artifact. The session id lets a
  * backend group storage under the producing session, but the returned
  * {@link SpillLocator} is the model-facing handle. Forked sessions inherit
@@ -44,10 +61,10 @@ export interface SpillOwner {
  * descriptive.
  */
 export interface SpillSource {
-  /** The tool whose result was spilled (e.g. `web_fetch`). */
+  /** The tool whose result was spilled (e.g. `web_fetch`), or a synthetic producer name (e.g. `reasoning`). */
   toolName: string
-  /** The model-issued call id the result belongs to. */
-  callId: CallId
+  /** The model-issued call id the result belongs to; absent for non-tool producers. */
+  callId?: CallId
   /** A short human label for the artifact (e.g. `result`). */
   label: string
 }
@@ -65,9 +82,31 @@ export interface SaveTextSpill {
   content: string
 }
 
-/** A saved spill artifact: its locator, byte length, and backend-specific retrieval guidance. */
+/** A saved spill artifact: its opaque id, locator, byte length, and backend-specific retrieval guidance. */
 export interface SpillRef {
+  /** Opaque id resolvable through {@link SpillStore.readText}; the pointer handed to the model. */
+  id: SpillId
   locator: SpillLocator
   bytes: number
   retrievalHint: string
+}
+
+/** One request to read back a spilled artifact by its opaque id. */
+export interface ReadTextSpill {
+  /** The artifact id returned by a previous {@link SpillStore.saveText}. */
+  id: SpillId
+  /** UTF-8 byte offset to start reading at. Defaults to `0`. */
+  offset?: number
+  /** Maximum UTF-8 bytes to return. Defaults to the backend's cap. */
+  limit?: number
+}
+
+/** The bounded result of one {@link SpillStore.readText} call. */
+export interface SpillText {
+  /** The requested slice, decoded as UTF-8 without splitting a code point. */
+  text: string
+  /** Total UTF-8 byte length of the whole artifact. */
+  bytes: number
+  /** True when the returned slice did not cover the whole artifact. */
+  truncated: boolean
 }

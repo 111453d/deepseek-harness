@@ -11,12 +11,12 @@
 import { Context } from '@deepseek-ai/cordis'
 import { resolve } from 'node:path'
 import z from '@deepseek-ai/schemastery'
-import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
-import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
-import { privateRoot, saveTextFile } from './store.ts'
+import { SpillId, SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
+import type { ReadTextSpill, SaveTextSpill, SpillRef, SpillText } from '@deepseek-ai/dsh-spill'
+import { DEFAULT_READ_LIMIT, privateRoot, readTextFile, saveTextFile } from './store.ts'
 
-export { encodeSegment, privateRoot, saveTextFile, sessionDir } from './store.ts'
-export type { SavedText, SaveTextOptions } from './store.ts'
+export { DEFAULT_READ_LIMIT, encodeSegment, privateRoot, readTextFile, saveTextFile, sessionDir } from './store.ts'
+export type { ReadTextOptions, ReadTextResult, SavedText, SaveTextOptions } from './store.ts'
 
 /** Plugin config (all optional — `static Config` supplies the defaults). */
 export interface Config {
@@ -55,10 +55,21 @@ export class LocalSpillStore extends SpillStore {
       content: input.content,
     })
     return {
+      id: SpillId(saved.id),
       locator: SpillLocator(saved.path),
       bytes: saved.bytes,
       retrievalHint: 'Use read with offset/limit, or grep this path to search within it.',
     }
+  }
+
+  async readText(input: ReadTextSpill): Promise<SpillText> {
+    const read = await readTextFile({
+      root: this.root,
+      id: input.id,
+      offset: input.offset ?? 0,
+      limit: input.limit ?? DEFAULT_READ_LIMIT,
+    })
+    return { text: read.text, bytes: read.bytes, truncated: read.truncated }
   }
 }
 

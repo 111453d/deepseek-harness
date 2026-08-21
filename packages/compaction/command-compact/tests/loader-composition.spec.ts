@@ -121,7 +121,7 @@ describe('command-compact real Loader composition', () => {
     } as unknown as Agent
     expect(context.commands.list(agent)).toContainEqual({
       name: 'compact',
-      description: 'Compact older conversation history',
+      description: '压缩较早的对话历史',
     })
     const execution = await context.commands.execute(agent, '/compact', [], new AbortController().signal)
     if (execution === undefined) throw new Error('Loader composition did not resolve /compact')

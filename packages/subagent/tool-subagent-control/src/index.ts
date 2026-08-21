@@ -25,12 +25,7 @@ export const inject = ['tools', 'subagents']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'send_message',
-    description:
-      'Send a message to a background subagent by its subagent id, continuing the same conversation. It '
-      + 'becomes the subagent\'s next turn: if it is still working, the message waits until its current turn '
-      + 'finishes, so it cannot redirect work already underway. This call returns no answer from the '
-      + 'subagent — only confirmation that the message was delivered — so use it to give it more work. A '
-      + 'failure means the message was NOT delivered.',
+    description: '向后台子代理发送后续消息',
     parameters: {
       subagent_id: {
         type: 'string',
@@ -78,13 +73,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'interrupt_agent',
-    description:
-      'Request cancellation of a background agent\'s current turn by its agent id. The target may be your '
-      + 'direct child or a deeper agent created under you. Only the current turn stops: messages already '
-      + 'queued for the agent stay parked until a later send_message, agents it started keep running, and '
-      + 'the agent itself stays available for follow-ups. This call returns as soon as the stop request is '
-      + 'accepted, so the target may keep running briefly; interrupting an agent that already finished is '
-      + 'an accepted no-op.',
+    description: '取消后台子代理的当前轮次',
     parameters: {
       agent_id: {
         type: 'string',

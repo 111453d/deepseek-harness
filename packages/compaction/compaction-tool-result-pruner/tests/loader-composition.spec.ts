@@ -7,6 +7,8 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 
 let root: string | undefined
@@ -56,7 +58,47 @@ describe('compaction-tool-result-pruner real Loader composition', () => {
       thresholdChars: 100,
       headChars: 20,
       tailChars: 10,
+      retainRecentToolRounds: 10,
+      retainReasoningRounds: 5,
     })
+  })
+
+  it('registers read_spill under the real parallel-activation order (pruner before tools)', async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-pruner-order-'))
+    const configPath = join(root, 'cordis.yml')
+    // The same declaration order the base bundle ships: the pruner appears
+    // before the tools service. The Loader activates entries in parallel,
+    // so the tools fiber starts after the pruner fiber in general.
+    await writeFile(configPath, [
+      "- name: '@deepseek-ai/dsh-token-meter'",
+      "- name: '@deepseek-ai/dsh-compaction-tool-result-pruner'",
+      "- name: '@deepseek-ai/dsh-system-prompt'",
+      "- name: '@deepseek-ai/dsh-tools'",
+      '',
+    ].join('\n'))
+
+    context = new Context()
+    context.baseUrl = pathToFileURL(root).href + '/'
+    await context.plugin(Loader)
+    context.loader.builtins.include = Include
+    context.loader.internal = {
+      version: 'v2',
+      async import(specifier: string) {
+        if (specifier === '@deepseek-ai/dsh-token-meter') return TokenMeter
+        if (specifier === '@deepseek-ai/dsh-compaction-tool-result-pruner') return ToolResultPruner
+        if (specifier === '@deepseek-ai/dsh-system-prompt') return SystemPrompt
+        if (specifier === '@deepseek-ai/dsh-tools') return ToolRuntime
+        throw new Error(`unexpected Loader import: ${specifier}`)
+      },
+    } as unknown as NonNullable<typeof context.loader.internal>
+    await context.loader.create({
+      name: 'cordis:include',
+      config: { path: pathToFileURL(configPath).href },
+    })
+    await context.loader.await()
+
+    expect(context.get('tools')).toBeInstanceOf(ToolRuntime)
+    expect(context.get('tools')!.get('read_spill')).toBeDefined()
   })
 
   it('rejects stale config after plugin schema normalization', async () => {
