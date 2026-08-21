@@ -1,67 +1,69 @@
-# 上下文窗口管理修改影响分析
+# Context Window Management Change Impact
 
-> 本文件审核 `context-window-mgmt` 分支 WIP 提交(round-window pointerization with read_spill retrieval)对产品行为、运行时、存储、兼容性与维护面的影响,作为后续修复与决策的归档依据。按用户要求为中文单语文档,不随 AGENTS.md 双语文档规范维护。
+English | [中文](context-window-management-impact.zh.md)
 
-## 审核对象
+> This file audits the `context-window-mgmt` branch WIP commit (round-window pointerization with read_spill retrieval) for its impact on product behavior, runtime, storage, compatibility, and maintenance, and serves as the archived basis for follow-up fixes and decisions.
 
-本分析覆盖以下修改:
+## Scope
 
-- `dsh-spill` 服务定义扩展:新增 `SpillId` 不透明 id 与 `readText` 按 UTF-8 字节切片读取;`dsh-spill-local` 实现会话私有文件存储(0700 目录、0600 独占写入、随机文件名)。
-- `dsh-compaction-tool-result-pruner` 新增 round-window 窗口化:工具结果保留最近 `retainRecentToolRounds`(默认 10)个不同 `turn:step`,推理保留最近 `retainReasoningRounds`(默认 5)轮;出窗内容经 `ctx.spillStore` 转存,表层节点替换为语义预览指针。
-- 新增 `read_spill` 检索工具,按不透明 id 取回窗口外全文。
-- base bundle 默认启用窗口化配置(`retainRecentToolRounds: 10`、`retainReasoningRounds: 5`),对所有 profile 生效。
-- 约 30 个工具包的模型可见描述由完整英文说明压缩为一句中文(commit 标注 snapshots pending)。
-- 设计文档 [context-window-management.md](context-window-management.md) 与 desktop 启动参数调整(`--no-open`、artifactName 去空格)。
+This analysis covers the following changes:
 
-## 影响总览
+- `dsh-spill` service definition extension: new opaque `SpillId` and `readText` byte-sliced reads; `dsh-spill-local` implements session-private file storage (0700 directories, 0600 exclusive writes, random file names).
+- `dsh-compaction-tool-result-pruner` adds round-window windowing: tool results keep the most recent `retainRecentToolRounds` (default 10) distinct `turn:step` rounds, reasoning keeps the most recent `retainReasoningRounds` (default 5) rounds; out-of-window content is spilled through `ctx.spillStore` and surface nodes are replaced with semantic-preview pointers.
+- New `read_spill` retrieval tool reads out-of-window content by opaque id.
+- The base bundle enables windowing by default (`retainRecentToolRounds: 10`, `retainReasoningRounds: 5`) for all profiles.
+- About 30 tool packages compress their model-visible descriptions from full English instructions into one Chinese sentence (commit marked snapshots pending).
+- Design doc [context-window-management.md](context-window-management.md) and desktop launch-flag changes (`--no-open`, artifactName without spaces).
 
-| 影响面 | 修改 | 影响 | 风险 |
+## Impact Overview
+
+| Impact Area | Change | Effect | Risk |
 |---|---|---|---|
-| 模型可见行为 | 窗口化 | 出窗工具结果与推理替换为指针,模型需调用 `read_spill` 取回 | 中 |
-| 产品默认配置 | base bundle | 窗口化默认开启,无需 opt-in,叠加注册缺陷时全量暴露 | 高 |
-| 工具使用正确性 | 描述压缩 | 模型丢失工具契约(`str_replace` 唯一性、`todo_write` 整表替换等) | 高 |
-| 请求组装 | 表层替换 | `deriveMessages` 缓存按代次重建,窗口边界 KV 缓存失效 | 低 |
-| 运行时开销 | pre-step 窗口化 | 每次请求前全表层扫描;出窗节点触发磁盘写与日志反向扫描 | 低 |
-| 存储 | spill 文件 | 0600 文件/0700 目录/随机名;无保留与清理策略 | 低 |
-| 兼容性 | 服务契约 | `SpillStore` 新增抽象方法,第三方实现需同步;事件类型全部复用 | 低 |
-| CI | 描述与指针文本 | 模型可见文本快照未更新,快照门禁将失败 | 中 |
-| 维护 | 文档 | 设计文档标注未实现,与已实现机制与配置位置不符 | 中 |
+| Model-visible behavior | Windowing | Out-of-window tool results and reasoning become pointers; the model must call `read_spill` to retrieve | Medium |
+| Product default config | base bundle | Windowing on by default without opt-in, fully exposed when the registration defect stacked on it | High |
+| Tool usage correctness | Description compression | The model loses tool contracts (`str_replace` uniqueness, `todo_write` whole-list replacement, etc.) | High |
+| Request assembly | Surface replacement | `deriveMessages` cache rebuilds by generation; KV cache invalidates at window boundaries | Low |
+| Runtime cost | pre-step windowing | Full surface scan before every request; out-of-window nodes trigger disk writes and reverse log scans | Low |
+| Storage | Spill files | 0600 files / 0700 directories / random names; no retention or cleanup policy | Low |
+| Compatibility | Service contract | `SpillStore` gains abstract methods; third-party implementations must follow; event types all reused | Low |
+| CI | Description and pointer text | Model-visible text snapshots not updated; snapshot gate will fail | Medium |
+| Maintenance | Documentation | Design doc marked unimplemented, mismatching the implemented mechanism and config location | Medium |
 
-## 模型可见行为
+## Main-visible Behavior
 
-- 工具结果:最近 10 个不同 `turn:step` 的工具结果保持全文内联;更早结果替换为指针。指针固定中文格式,含字节数、行数、exit code、错误标记与首末行语义预览。
-- 推理:最近 5 个含 reasoning 块的 assistant 消息保持内联;更早推理块替换为指针,同消息的可见文本与工具调用块保留。
-- 取回:`read_spill` 返回全文,以新 `tool/result` 事件重新进入窗口,遵守同样的窗口与字节规则;`dsh-spill-policy` 已跳过 `read_spill` 自身,避免转存-取回-再转存循环。
-- 时序:窗口化在 `agent/pre-step`(prepend)修改表层,`step()` 内 `deriveMessages()` 基于表层投影,替换对本次请求生效。
-- 推理剥离后模型不再看到自身旧推理,可能影响自我校准并诱发重复推理,需实测评估。
+- Tool results: the newest 10 distinct `turn:step` tool results stay inline in full; older results become pointers. The pointer is a fixed Chinese format with byte count, line count, exit code, error marker, and first/last-line semantic preview.
+- Reasoning: the newest 5 assistant messages containing reasoning blocks stay inline; older reasoning blocks become pointers while the same message's visible text and tool-call blocks remain.
+- Retrieval: `read_spill` returns full content and re-enters the window as a new `tool/result` event, subject to the same window and byte rules; `dsh-spill-policy` already skips `read_spill` itself to avoid spill-retrieve-respill loops.
+- Timing: windowing mutates the surface at `agent/pre-step` (prepend); `step()` calls `deriveMessages()` which projects from the surface, so the replacement applies to the current request.
+- Reasoning removal means the model no longer sees its own old reasoning, which may affect self-calibration and induce repeated reasoning; needs measured evaluation.
 
-## 运行时与性能
+## Runtime and Performance
 
-- 每次模型请求前执行一次全表层扫描;出窗节点触发 spill 文件写与 `toolNameOf` 对事件日志的反向扫描(长会话下为 O(日志长度))。
-- 窗口化替换递增 `replaceGeneration`,`deriveMessages` 投影缓存全量重建;无出窗的请求仍走增量投影。
-- 存储失败(权限、ENOSPC、后端不可用)时保持内联并记录 warn,降级安全。
+- A full surface scan runs before every model request; out-of-window nodes trigger spill-file writes and `toolNameOf` reverse scans over the event log (O(log length) for long sessions).
+- Windowing replacements increment `replaceGeneration`, rebuilding the `deriveMessages` projection cache fully; requests without windowing still take the incremental path.
+- Storage failures (permissions, ENOSPC, backend unavailable) keep content inline with a warn log; degraded but safe.
 
-## 存储与安全
+## Storage and Security
 
-- spill 文件:0700 会话目录、0600 独占写入、48-bit 随机前缀文件名;默认根为 `~/.dsh/spill`(经 `dshHomePath`,尊重 `$DSH_HOME`),跨进程重启稳定,旧指针可继续解析;显式配置 root 仍可覆盖。
-- id 由会话哈希与随机前缀组成,`readTextFile` 校验格式后按前缀解析,跨会话不可枚举。
-- 无保留与清理策略:spill 文件在 `~/.dsh/spill` 下持续累积;文件内容与持久日志一致,不新增泄露面;取回的权威数据源是会话日志(`session.jsonl.zstd` 内的 `sourceEventSeqs`),spill 文件仅为检索副本。
+- Spill files: 0700 session directories, 0600 exclusive writes, 48-bit random-prefix file names; default root is `~/.dsh/spill` (via `dshHomePath`, honoring `$DSH_HOME`), stable across process restarts, old pointers remain resolvable; an explicit `root` config still overrides.
+- Ids are built from session hash and random prefix; `readTextFile` validates the format and resolves by prefix, not enumerable across sessions.
+- No retention or cleanup policy: spill files accumulate under `~/.dsh/spill`; file content matches the durable log and adds no leak surface; the authoritative source for retrieval is the session log (`sourceEventSeqs` in `session.jsonl.zstd`), and spill files are only retrieval copies.
 
-## 兼容性与日志
+## Compatibility and Logging
 
-- `SpillStore` 新增抽象 `readText`,所有实现类需同步(编译期强制);当前唯一实现为 `dsh-spill-local`。
-- 窗口化复用现有事件类型(`tool/result`、`assistant/message`、`compaction/prune`),`SESSION_FORMAT_VERSION` 不变,旧日志可重放。
-- 每个出窗节点在日志追加 2 条事件(`compaction/prune` + 替换),幂等保证每节点仅一次;替换事件保留 `sourceEventSeqs`,全文可从日志重建。
+- `SpillStore` adds the abstract `readText`, all implementations must follow (enforced at compile time); the only current implementation is `dsh-spill-local`.
+- Windowing reuses existing event types (`tool/result`, `assistant/message`, `compaction/prune`); `SESSION_FORMAT_VERSION` unchanged; old logs replay.
+- Each windowed node appends 2 events (`compaction/prune` + replacement) to the log, idempotent so each node happens once; the replacement event keeps `sourceEventSeqs` so full content is reconstructable from the log.
 
-## 已知缺陷
+## Known Issues
 
-- ~~`read_spill` 在 base bundle 下不注册~~(**已修复**):构造函数以 `ctx.get('tools')` 做一次性检查,而 Loader 并行激活所有条目(`EntryGroup.update` 的 `Promise.allSettled`),tools 依赖 `systemPrompt` 激活晚于 pruner,窗口指针成为死链。修复:`internal/service` 监听 + 幂等补注册,先监听后检查;新增 unit 回归与 Loader 组合测试(缺陷代码下均失败验证)。
-- 工具描述压缩后关键语义丢失(唯一性要求、替换语义、状态机规则),模型误用风险上升;当前无快照钉死模型可见文本,快照门禁将失败。
-- 设计文档标注「设计稿,尚未实现」,且机制(投影层剥离)与实现(表层替换)、配置位置(dsh-agent-loop 对 pruner 配置)不符,维护者会得到错误指引。
+- `read_spill` does not register under the base bundle: the constructor runs a one-shot `ctx.get('tools')` check while the Loader activates entries in parallel (`EntryGroup.update`'s `Promise.allSettled`); `tools` depends on `systemPrompt` and activates later than the pruner, making window pointers dead links. Fixed: listen to `internal/service` with idempotent re-registration, listener before check; unit regression and Loader composition tests added (verified failing against the defect code).
+- Tool-description compression loses key semantics (uniqueness requirements, replacement semantics, state-machine rules); model misuse risk rises; no snapshot currently pins the model-visible text, and the snapshot gate will fail.
+- The design doc says "not implemented" and its mechanism (projection-layer removal) and config location (dsh-agent-loop vs pruner config) do not match the implementation; maintainers get wrong guidance.
 
-## 建议
+## Recommendations
 
-- 修复 `read_spill` 注册(已实施):监听 `internal/service` 在 tools 出现时补注册,幂等守卫防重复;新增两个测试(晚到 tools 的 unit 回归 + 按 base bundle 声明顺序的 Loader 组合测试),均在缺陷代码下验证为失败。
-- 明确工具描述方向:保留完整语义的中文翻译,或单独决策缩减;同步更新模型可见文本快照。
-- 将设计文档同步为已实现机制与配置位置。
-- ~~spill 保留策略~~(**已部分解决**):默认根改为持久 `~/.dsh/spill`,跨重启可解析;仍缺保留/清理策略(文件累积),建议后续按会话归档或按大小上限清理。`toolNameOf` 缓存与 10/5 默认值校准仍未做。
+- Fix `read_spill` registration (done): listen to `internal/service` and re-register idempotently when `tools` appears; two new tests (late-tools unit regression + Loader composition in base-bundle order) both verified to fail on the old implementation.
+- Decide the tool-description direction: keep full-semantics Chinese translations or make a separate decision to shrink; update model-visible text snapshots accordingly.
+- Sync the design doc to the implemented mechanism and config location.
+- Evaluate a spill retention policy and `toolNameOf` caching; measure window-boundary KV cache hits and reasoning-removal impact to calibrate the 10/5 defaults.
